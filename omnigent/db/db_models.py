@@ -2845,3 +2845,118 @@ class SqlScheduledTaskShare(OmnigentBase):
             "scheduled_task_id",
         ),
     )
+
+
+class SqlTeam(OmnigentBase):
+    """
+    SQLAlchemy model for the ``teams`` table.
+
+    A named group of users that owns automations together. Membership lives in
+    ``team_members``; there is no DB foreign key (schema Rule R032).
+
+    :param id: Uuid16 primary key (bare 32-char hex in Python).
+    :param name: The team's display name.
+    :param description: Optional free-text description.
+    :param created_by: The user who created the team, its first owner.
+    :param created_at: Unix epoch seconds at row creation.
+    """
+
+    __tablename__ = "teams"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        default=current_workspace_id,
+    )
+    id: Mapped[str] = mapped_column(Uuid16(), primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SqlTeamMember(OmnigentBase):
+    """
+    SQLAlchemy model for the ``team_members`` table: one row per user in a team.
+
+    :param team_id: The team (relates to ``teams.id``).
+    :param user_id: The member, e.g. ``"alice@example.com"``.
+    :param role: ``"owner"`` or ``"member"``.
+    :param added_by: Who added them.
+    :param added_at: Unix epoch seconds when they were added.
+    """
+
+    __tablename__ = "team_members"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        default=current_workspace_id,
+    )
+    team_id: Mapped[str] = mapped_column(Uuid16(), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    added_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    added_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        # Lists the teams one user belongs to.
+        Index("ix_team_members_user_id", "workspace_id", "user_id", "team_id"),
+    )
+
+
+class SqlTeamAutomation(OmnigentBase):
+    """
+    SQLAlchemy model for the ``team_automations`` table.
+
+    Files an automation under one team. Its members may view and run it.
+
+    :param scheduled_task_id: The automation (relates to ``scheduled_tasks.id``).
+    :param team_id: The team it belongs to.
+    :param created_at: Unix epoch seconds when it was filed.
+    """
+
+    __tablename__ = "team_automations"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        default=current_workspace_id,
+    )
+    scheduled_task_id: Mapped[str] = mapped_column(Uuid16(), primary_key=True, nullable=False)
+    team_id: Mapped[str] = mapped_column(Uuid16(), nullable=False)
+    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        # Lists one team's automations.
+        Index("ix_team_automations_team_id", "workspace_id", "team_id", "scheduled_task_id"),
+    )
+
+
+class SqlTeamAutomationEditor(OmnigentBase):
+    """
+    SQLAlchemy model for the ``team_automation_editors`` table.
+
+    One row per team member the automation's owner lets edit it.
+
+    :param scheduled_task_id: The team automation.
+    :param user_id: The member given edit access.
+    :param granted_by: Who granted it (the automation's owner).
+    :param granted_at: Unix epoch seconds when it was granted.
+    """
+
+    __tablename__ = "team_automation_editors"
+
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        default=current_workspace_id,
+    )
+    scheduled_task_id: Mapped[str] = mapped_column(Uuid16(), primary_key=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True, nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    granted_at: Mapped[int] = mapped_column(Integer, nullable=False)

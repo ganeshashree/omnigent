@@ -267,6 +267,7 @@ export function CreateScheduledTaskDialog({
   editingTask: editingTaskProp = null,
   sourceSession = null,
   lockedWorkflow = null,
+  teamId = null,
   onCreated,
 }: {
   open: boolean;
@@ -290,6 +291,8 @@ export function CreateScheduledTaskDialog({
   sourceSession?: AutomationSourceSession | null;
   /** Create the automation from this saved workflow: runs follow it, and it can't be changed. */
   lockedWorkflow?: SavedWorkflow | null;
+  /** File the new automation under this team, whose members can then view and run it. */
+  teamId?: string | null;
   /** Called once with the new automation after it is created (not after an edit). */
   onCreated?: (task: ScheduledTask) => void;
 }) {
@@ -1927,6 +1930,7 @@ export function CreateScheduledTaskDialog({
           ...input,
           ...projectInput,
           ...(fromSession ? { sourceSessionId: fromSession.id } : {}),
+          ...(teamId ? { teamId } : {}),
           agentId: effectiveAgentId,
           // Include an override only when the agent supports model/effort AND the
           // user picked a non-default value; an unselected control is omitted so

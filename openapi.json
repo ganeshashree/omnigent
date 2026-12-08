@@ -2873,6 +2873,19 @@
             ],
             "title": "Source Session Id"
           },
+          "team_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
           "timezone": {
             "anyOf": [
               {
@@ -9118,6 +9131,11 @@
           "spaces": {
             "default": false,
             "title": "Spaces",
+            "type": "boolean"
+          },
+          "teams": {
+            "default": false,
+            "title": "Teams",
             "type": "boolean"
           },
           "ticket_activity_push": {
@@ -22954,6 +22972,157 @@
         ]
       }
     },
+    "/v1/scheduled-tasks/{scheduled_task_id}/editors": {
+      "get": {
+        "description": "List the team members who may edit a team automation besides its owner.",
+        "operationId": "list_scheduled_task_editors_v1_scheduled_tasks__scheduled_task_id__editors_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scheduled_task_id",
+            "required": true,
+            "schema": {
+              "title": "Scheduled Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Scheduled Task Editors V1 Scheduled Tasks  Scheduled Task Id  Editors Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scheduled Task Editors",
+        "tags": [
+          "scheduled_tasks"
+        ]
+      }
+    },
+    "/v1/scheduled-tasks/{scheduled_task_id}/editors/{target_user_id}": {
+      "delete": {
+        "description": "Take away a member's edit access to a team automation. Owner only.",
+        "operationId": "revoke_scheduled_task_edit_v1_scheduled_tasks__scheduled_task_id__editors__target_user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scheduled_task_id",
+            "required": true,
+            "schema": {
+              "title": "Scheduled Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_user_id",
+            "required": true,
+            "schema": {
+              "title": "Target User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Revoke Scheduled Task Edit V1 Scheduled Tasks  Scheduled Task Id  Editors  Target User Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Scheduled Task Edit",
+        "tags": [
+          "scheduled_tasks"
+        ]
+      },
+      "put": {
+        "description": "Let a member of the automation's team edit it. Owner only.",
+        "operationId": "grant_scheduled_task_edit_v1_scheduled_tasks__scheduled_task_id__editors__target_user_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scheduled_task_id",
+            "required": true,
+            "schema": {
+              "title": "Scheduled Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_user_id",
+            "required": true,
+            "schema": {
+              "title": "Target User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Grant Scheduled Task Edit V1 Scheduled Tasks  Scheduled Task Id  Editors  Target User Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Grant Scheduled Task Edit",
+        "tags": [
+          "scheduled_tasks"
+        ]
+      }
+    },
     "/v1/scheduled-tasks/{scheduled_task_id}/permissions": {
       "get": {
         "description": "List the grants on one of the caller's automations with cursor pagination.\n\nThe owner holds no grant and is not listed.\n\n**Returns:** `{\"permissions\": [...], \"next_cursor\": str|null}`.\n\n**Raises**\n\n- `OmnigentError` \u2014 404 when the caller does not own the automation, 403 for an agent or a server that cannot keep automation grants.",
@@ -32211,6 +32380,51 @@
         "summary": "Revoke Space Permission",
         "tags": [
           "spaces"
+        ]
+      }
+    },
+    "/v1/teams/{team_id}/automations": {
+      "get": {
+        "description": "List the automations filed under a team the caller belongs to.\n\nEach item has the list's shape, with the caller's `viewer_role`: `\"owner\"`,\n`\"editor\"` (may edit and run) or `\"runner\"` (may view and run).\n\n**Raises**\n\n- `OmnigentError` \u2014 404 when the caller isn't a member, 403 for an agent.",
+        "operationId": "list_team_automations_v1_teams__team_id__automations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team_id",
+            "required": true,
+            "schema": {
+              "title": "Team Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Team Automations V1 Teams  Team Id  Automations Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Team Automations",
+        "tags": [
+          "scheduled_tasks"
         ]
       }
     },

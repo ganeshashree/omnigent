@@ -19,6 +19,7 @@ import {
 import { useEffect, useRef } from "react";
 import { useNowSelector } from "@/hooks/useNow";
 import { invalidateSessionGrants } from "@/hooks/usePermissions";
+import { TEAMS_KEY } from "@/hooks/useTeams";
 import { LIST_ROW_QUERY_ROOTS } from "@/lib/sessionListCache";
 import {
   cloneScheduledTask,
@@ -444,6 +445,7 @@ export function useCreateScheduledTask() {
     mutationFn: (input: CreateScheduledTaskInput) => createScheduledTask(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
     },
   });
 }
@@ -468,6 +470,7 @@ export function useUpdateScheduledTask() {
       updateScheduledTask(id, input),
     onSuccess: (updated) => {
       void queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
       // Refresh the detail query so the /tasks/:id page reflects the edit.
       void queryClient.invalidateQueries({ queryKey: scheduledTaskKey(updated.id) });
       // A schedule/state change can shift the run history too (e.g. a
@@ -508,6 +511,7 @@ export function forgetScheduledTasks(queryClient: QueryClient, ids: string[]): v
     queryClient.removeQueries({ queryKey: scheduledTaskRunsKey(id), exact: true });
   }
   void queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_KEY });
+  void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
 }
 
 /** Delete a task, then refresh the list. */
@@ -550,6 +554,7 @@ export function useRunScheduledTaskNow() {
     mutationFn: (id: string) => runScheduledTaskNow(id),
     onSuccess: (_data, id) => {
       void queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TEAMS_KEY });
       void queryClient.invalidateQueries({ queryKey: scheduledTaskKey(id) });
       // Surfaces the new "running" row immediately; the run-history
       // refetchInterval takes it from there.

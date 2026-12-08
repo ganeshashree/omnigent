@@ -37,6 +37,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { showToast } from "@/components/ui/toast";
 import { useOmnigentAnalytics, useOmnigentPageView } from "@/lib/analytics";
 import { CreateScheduledTaskDialog } from "@/components/scheduled/CreateScheduledTaskDialog";
+import { TeamAutomationEditDialog } from "@/components/teams/TeamAutomationEditDialog";
 import { AutomationListPaletteCommands } from "@/components/scheduled/automationListPaletteCommands";
 import { AutomationsIntro } from "@/components/scheduled/AutomationsIntro";
 import { ScheduledTaskRow } from "@/components/scheduled/ScheduledTaskRow";
@@ -152,6 +153,7 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
   const [sort, setSort] = useState<SortOrder>("next_run");
   const [manualOpen, setManualOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ScheduledTask | null>(null);
+  const [teamEditingTask, setTeamEditingTask] = useState<ScheduledTask | null>(null);
   // Kept after closing so the dialog can animate out.
   const [sharingTask, setSharingTask] = useState<ScheduledTask | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
@@ -350,6 +352,11 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
   }
 
   function handleEdit(task: ScheduledTask) {
+    // A team editor changes a teammate's automation in the focused form.
+    if (task.viewerRole === "editor") {
+      setTeamEditingTask(task);
+      return;
+    }
     setTemplateId(null);
     setEditingTask(task);
     setManualOpen(true);
@@ -389,6 +396,12 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
       sessionLink={sessionLink}
       editingTask={editingTask}
       onCreated={handleCreated}
+    />
+  );
+  const teamEditDialog = (
+    <TeamAutomationEditDialog
+      task={teamEditingTask}
+      onOpenChange={(open) => !open && setTeamEditingTask(null)}
     />
   );
 
@@ -610,6 +623,7 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
       </Tabs>
 
       {createDialog}
+      {teamEditDialog}
       {sharingTask && (
         <PermissionsModal
           key={sharingTask.id}

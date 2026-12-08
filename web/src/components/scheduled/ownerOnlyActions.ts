@@ -1,5 +1,5 @@
-// What a viewer sees on an automation someone else shared with them: whose it
-// is, and why each action that changes it is disabled.
+// What a non-owner sees on an automation: whose it is, and why each action they
+// may not take is disabled. Team members may also run it, and editors edit it.
 
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
 
@@ -14,9 +14,38 @@ export const OWNER_ONLY_REASONS = {
   delete: "Only the automation's owner can delete it.",
 } as const;
 
-/** Whether the viewer only reads this automation: it is shared with them. */
-export function isSharedWithViewer(task: Pick<ScheduledTask, "viewerRole">): boolean {
-  return task.viewerRole === "viewer";
+/** Tooltips on a team automation for a member who may run but not edit it. */
+export const TEAM_EDITOR_REASONS = {
+  edit: "Only the automation's owner or its editors can edit it.",
+  pause: "Only the automation's owner or its editors can pause it.",
+  resume: "Only the automation's owner or its editors can resume it.",
+} as const;
+
+type RoleFields = Pick<ScheduledTask, "viewerRole">;
+
+/** Whether the viewer doesn't own this automation: it's shared with them or their team's. */
+export function isSharedWithViewer(task: RoleFields): boolean {
+  return (task.viewerRole ?? "owner") !== "owner";
+}
+
+/** Whether the viewer is a member of the automation's team, but not its owner. */
+export function isTeamMemberRole(task: RoleFields): boolean {
+  return task.viewerRole === "editor" || task.viewerRole === "runner";
+}
+
+/** Whether the viewer may run the automation now: its owner or a team member. */
+export function canRunAutomation(task: RoleFields): boolean {
+  return !isSharedWithViewer(task) || isTeamMemberRole(task);
+}
+
+/** Whether the viewer may edit, pause or resume it: its owner or a team editor. */
+export function canEditAutomation(task: RoleFields): boolean {
+  return !isSharedWithViewer(task) || task.viewerRole === "editor";
+}
+
+/** Why the viewer can't take an edit-like action, by role. */
+export function editReason(task: RoleFields, action: keyof typeof TEAM_EDITOR_REASONS): string {
+  return isTeamMemberRole(task) ? TEAM_EDITOR_REASONS[action] : OWNER_ONLY_REASONS[action];
 }
 
 /** The owner's name as the server gives it to a viewer, else their ID. */
@@ -24,4 +53,14 @@ export function automationOwnerName(
   task: Pick<ScheduledTask, "ownerDisplayName" | "ownerUserId">,
 ): string {
   return task.ownerDisplayName || task.ownerUserId || "another user";
+}
+
+/** The line under a non-owner's automation title: who shared or created it. */
+export function automationOwnerLine(
+  task: Pick<ScheduledTask, "ownerDisplayName" | "ownerUserId" | "viewerRole">,
+): string {
+  const owner = automationOwnerName(task);
+  if (task.viewerRole === "editor") return `Team automation by ${owner} · You can edit`;
+  if (task.viewerRole === "runner") return `Team automation by ${owner}`;
+  return `Shared by ${owner}`;
 }

@@ -49,7 +49,14 @@ import {
 import { cn } from "@/lib/utils";
 import { describeSchedule, formatNextRunAt } from "@/lib/scheduleText";
 import { isTriggerPrompt } from "./triggerTemplates";
-import { automationOwnerName, isSharedWithViewer, OWNER_ONLY_REASONS } from "./ownerOnlyActions";
+import {
+  automationOwnerLine,
+  canEditAutomation,
+  canRunAutomation,
+  editReason,
+  isSharedWithViewer,
+  OWNER_ONLY_REASONS,
+} from "./ownerOnlyActions";
 import { useOmnigentAnalytics } from "@/lib/analytics";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
 
@@ -139,7 +146,7 @@ export function ScheduledTaskRow({
       <span className="truncate text-ui text-muted-foreground/80" data-testid="task-schedule-line">
         {readOnly && (
           <>
-            <span data-testid="task-owner">Shared by {automationOwnerName(task)}</span>
+            <span data-testid="task-owner">{automationOwnerLine(task)}</span>
             {" · "}
           </>
         )}
@@ -326,15 +333,16 @@ function TaskMenuItems({
   onClone?: (task: ScheduledTask) => void;
 }) {
   const { trackClick } = useOmnigentAnalytics();
-  // One action: disabled with the owner-only reason on a shared automation.
+  // One action: disabled with its reason when the viewer may not take it.
   function action(
     testId: string,
     ownerOnlyReason: string,
     onSelect: () => void,
     children: ReactNode,
     variant?: TaskMenuItemProps["variant"],
+    allowed = !readOnly,
   ) {
-    if (readOnly) {
+    if (!allowed) {
       return (
         <DisabledTaskMenuItem Item={Item} reason={ownerOnlyReason} testId={testId}>
           {children}
@@ -367,10 +375,12 @@ function TaskMenuItems({
             <PlayIcon className="size-4" />
             Run now
           </>,
+          undefined,
+          canRunAutomation(task),
         )}
       {action(
         "task-edit",
-        OWNER_ONLY_REASONS.edit,
+        editReason(task, "edit"),
         () => {
           trackClick("tasks.scheduled.edit", "button");
           onEdit(task);
@@ -379,6 +389,8 @@ function TaskMenuItems({
           <PencilIcon className="size-4" />
           Edit
         </>,
+        undefined,
+        canEditAutomation(task),
       )}
       {readOnly ? (
         <DisabledTaskMenuItem Item={Item} reason={OWNER_ONLY_REASONS.share} testId="task-share">
@@ -417,7 +429,7 @@ function TaskMenuItems({
         )}
       {action(
         "task-pause-toggle",
-        paused ? OWNER_ONLY_REASONS.resume : OWNER_ONLY_REASONS.pause,
+        editReason(task, paused ? "resume" : "pause"),
         () => {
           trackClick("tasks.scheduled.pause_resume", "button");
           onPauseToggle(task);
@@ -433,6 +445,8 @@ function TaskMenuItems({
             Pause
           </>
         ),
+        undefined,
+        canEditAutomation(task),
       )}
       {action(
         "task-delete",

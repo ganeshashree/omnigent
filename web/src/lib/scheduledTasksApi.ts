@@ -38,8 +38,12 @@ export type ScheduledTaskExecutionTarget = "connected_host" | "managed_sandbox";
 /** Whether each run starts a new session or continues one. */
 export type ScheduledTaskSessionMode = "new" | "continue";
 
-/** The caller's role on a task: its owner, or someone it is shared with, who may only read it. */
-export type ScheduledTaskViewerRole = "owner" | "viewer";
+/**
+ * The caller's role on a task: its owner; a member of its team who may run it
+ * (`"runner"`) or also edit it (`"editor"`); or someone it is shared with, who may
+ * only read it (`"viewer"`).
+ */
+export type ScheduledTaskViewerRole = "owner" | "editor" | "runner" | "viewer";
 
 /** Terminal + in-flight statuses a single run can hold. */
 export type ScheduledTaskRunStatus =
@@ -138,6 +142,8 @@ export interface ScheduledTask {
    * one. Absent counts as shareable.
    */
   shareable?: boolean;
+  /** The team the automation is filed under, or `null`. */
+  teamId?: string | null;
 }
 
 /** One run of a scheduled task, camelCased from `_run_to_response`. */
@@ -253,6 +259,8 @@ export interface CreateScheduledTaskInput {
    * and may be empty. The created task's `sourceSessionId` is the copy's id.
    */
   sourceSessionId?: string;
+  /** File the automation under this team, which the caller belongs to. */
+  teamId?: string | null;
 }
 
 /**
@@ -306,7 +314,7 @@ export interface UpdateScheduledTaskInput {
 }
 
 /** Wire shape of a task row (snake_case), matching `_to_response`. */
-interface ScheduledTaskWire {
+export interface ScheduledTaskWire {
   id: string;
   name: string;
   prompt: string;
@@ -348,6 +356,8 @@ interface ScheduledTaskWire {
   owner_display_name?: string | null;
   // Absent on servers that predate it.
   shareable?: boolean;
+  // Absent on servers without teams.
+  team_id?: string | null;
 }
 
 /** Wire shape of a run row (snake_case), matching `_run_to_response`. */
@@ -411,7 +421,7 @@ async function readJsonOrThrow<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-function taskFromWire(wire: ScheduledTaskWire): ScheduledTask {
+export function taskFromWire(wire: ScheduledTaskWire): ScheduledTask {
   return {
     id: wire.id,
     name: wire.name,
@@ -448,6 +458,7 @@ function taskFromWire(wire: ScheduledTaskWire): ScheduledTask {
     viewerRole: wire.viewer_role ?? "owner",
     ownerDisplayName: wire.owner_display_name ?? null,
     shareable: wire.shareable ?? true,
+    teamId: wire.team_id ?? null,
   };
 }
 
@@ -745,6 +756,7 @@ export async function createScheduledTask(input: CreateScheduledTaskInput): Prom
   if (input.executionTarget !== undefined) body.execution_target = input.executionTarget;
   if (input.projectId != null) body.project_id = input.projectId;
   if (input.sourceSessionId != null) body.source_session_id = input.sourceSessionId;
+  if (input.teamId != null) body.team_id = input.teamId;
   const templateId = input.templateId ?? "custom";
   const interaction = startTimedInteraction("create_scheduled_task", undefined, templateId);
   try {

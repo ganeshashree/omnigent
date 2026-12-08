@@ -53,6 +53,7 @@ from omnigent.server.session_sharing import (
     is_reserved_grantee,
     require_sharing_mode_allows_grant,
 )
+from omnigent.server.teams import team_automation_role
 from omnigent.stores import ConversationStore
 from omnigent.stores.conversation_store import SCHEDULED_TASK_ORIGIN_LABEL_KEY
 from omnigent.stores.permission_store import (
@@ -62,6 +63,7 @@ from omnigent.stores.permission_store import (
     scheduled_task_sharing_unsupported,
 )
 from omnigent.stores.scheduled_task_store import ScheduledTaskStore
+from omnigent.stores.team_store import TeamStore
 
 _logger = logging.getLogger(__name__)
 
@@ -119,7 +121,11 @@ def owns_scheduled_task(task: ScheduledTask, owner_id: str | None) -> bool:
     )
 
 
-ScheduledTaskViewerRole = Literal["owner", "viewer"]
+# ``editor`` and ``runner`` are members of the automation's team; see omnigent.server.teams.
+ScheduledTaskViewerRole = Literal["owner", "editor", "runner", "viewer"]
+# Roles that may run an automation now, and roles that may edit it.
+RUN_ROLES: frozenset[str] = frozenset({"owner", "editor", "runner"})
+EDIT_ROLES: frozenset[str] = frozenset({"owner", "editor"})
 
 
 def scheduled_task_viewer_role(
@@ -127,12 +133,14 @@ def scheduled_task_viewer_role(
     task: ScheduledTask,
     caller_id: str | None,
     permission_store: PermissionStore | None,
+    team_store: TeamStore | None = None,
 ) -> ScheduledTaskViewerRole | None:
-    """The caller's role on *task*: its owner, a recipient (``"viewer"``), or neither.
+    """The caller's role on *task*: owner, team editor or runner, recipient, or neither.
 
-    A recipient holds a grant through any of their principals and may only read.
-    Recipients need a person's request, not an agent tool's, on a server that shares
-    automations; the local user is only ever an owner. Blocking: call off the loop.
+    A team member may view and run a team automation, and edit it as an editor. A
+    recipient (``"viewer"``) holds a grant through any of their principals and may
+    only read. Both need a person's request, not an agent tool's; the local user is
+    only ever an owner. Blocking: call off the loop.
 
     :param caller_id: The caller, or ``None`` for the local user.
     :returns: The role, or ``None`` when the caller may not see the task.
@@ -144,8 +152,12 @@ def scheduled_task_viewer_role(
         or task.state == "deleted"
         or task.kind != "automation"
         or request_from_agent(request)
-        or not scheduled_task_sharing_supported(request.app.state, permission_store)
     ):
+        return None
+    team_role = team_automation_role(team_store, task.id, caller_id)
+    if team_role is not None:
+        return team_role
+    if not scheduled_task_sharing_supported(request.app.state, permission_store):
         return None
     assert permission_store is not None
     principals = permission_store.caller_principals(caller_id)

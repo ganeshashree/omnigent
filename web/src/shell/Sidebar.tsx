@@ -36,6 +36,7 @@ import {
 import { useSessionRowQuickActions } from "@/lib/sessionRowQuickActionsPreferences";
 import { offersAnyHarness, useCuratedOutHarnesses } from "@/hooks/useCuratedOutHarnesses";
 import { useInertRef } from "@/hooks/useInertRef";
+import { useTeamsEnabled } from "@/hooks/useTeams";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useMenuGuardedTooltip } from "@/hooks/useMenuGuardedTooltip";
 import { useSidebarDisplayPagination } from "@/hooks/useSidebarDisplayPagination";
@@ -689,6 +690,7 @@ function useActiveNavItem(): {
   isCanvasPage: boolean;
   isTasksPage: boolean;
   isWorkflowsPage: boolean;
+  isTeamsPage: boolean;
   isSpacePage: boolean;
   isUsagePage: boolean;
   activeExtensionPageId: string | null;
@@ -715,6 +717,8 @@ function useActiveNavItem(): {
   // Likewise /workflows (list) and /workflows/:workflowId (a workflow's page).
   const isWorkflowsPage =
     !isExtensionRoute && (leaf === "workflows" || segments.at(-2) === "workflows");
+  // /teams (list) and /teams/:teamId.
+  const isTeamsPage = !isExtensionRoute && (leaf === "teams" || segments.at(-2) === "teams");
   // /space (list), /space/new and /space/:spaceId.
   const isSpacePage = !isExtensionRoute && (leaf === "space" || segments.at(-2) === "space");
   const isUsagePage = !isExtensionRoute && leaf === "usage";
@@ -731,6 +735,7 @@ function useActiveNavItem(): {
     !isCanvasPage &&
     !isTasksPage &&
     !isWorkflowsPage &&
+    !isTeamsPage &&
     !isSpacePage &&
     !isUsagePage &&
     !isExtensionRoute;
@@ -749,6 +754,7 @@ function useActiveNavItem(): {
     isCanvasPage,
     isTasksPage,
     isWorkflowsPage,
+    isTeamsPage,
     isSpacePage,
     isUsagePage,
     activeExtensionPageId,
@@ -926,6 +932,7 @@ function SidebarImpl({
   useSidebarNavCommands(navDestinations);
   const usagePageEnabled = navDestinations.usage.enabled;
   const workflowsPageEnabled = isFeatureEnabled(serverInfo, "workflows");
+  const teamsPageEnabled = useTeamsEnabled();
   const canvasEnabled = navDestinations.canvas.enabled;
   const [selectionMode, setSelectionMode] = useState(false);
   // Which rows the current selection targets: the flat "Sessions" list, or the
@@ -1181,6 +1188,7 @@ function SidebarImpl({
     isCanvasPage,
     isTasksPage,
     isWorkflowsPage,
+    isTeamsPage,
     isSpacePage,
     isUsagePage,
     activeExtensionPageId,
@@ -1754,6 +1762,31 @@ function SidebarImpl({
                       )}
                     />
                     Automations
+                  </Link>
+                </Button>
+              )}
+              {teamsPageEnabled && (
+                <Button
+                  asChild
+                  className={cn(
+                    SIDEBAR_ROW,
+                    "w-full justify-start border-0 font-normal mobile-touch-target",
+                    SIDEBAR_HOVER_HIGHLIGHT,
+                    isTeamsPage && SIDEBAR_ACTIVE_HIGHLIGHT,
+                  )}
+                  variant="ghost"
+                  data-testid="teams-nav"
+                >
+                  <Link to="/teams" onClick={onNavClick} componentId="sidebar.teams">
+                    <UsersIcon
+                      className={cn(
+                        "ui-icon",
+                        isTeamsPage
+                          ? "text-[var(--sidebar-active-foreground)]"
+                          : "text-muted-foreground",
+                      )}
+                    />
+                    Teams
                   </Link>
                 </Button>
               )}

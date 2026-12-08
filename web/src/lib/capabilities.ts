@@ -473,6 +473,8 @@ export interface ServerInfo {
    * absent on older servers (off), including some that advertise sharing.
    */
   scheduled_task_shared_with_me?: boolean;
+  /** Teams whose members view, run and (when allowed) edit each other's automations. */
+  teams?: boolean;
   /**
    * True when `GET /v1/scheduled-tasks/{id}/run-pull-requests` lists each run's PRs;
    * absent on older servers (off), including ones that store session PRs.
@@ -911,6 +913,7 @@ export async function resolveServerInfo(): Promise<ServerInfo> {
           inbox_items_available: data.inbox_items_available === true,
           inbox_mark_all_read: data.inbox_mark_all_read === true,
           scheduled_task_shared_with_me: data.scheduled_task_shared_with_me === true,
+          teams: data.teams === true,
           scheduled_task_run_pull_requests: data.scheduled_task_run_pull_requests === true,
           scheduled_task_clone: data.scheduled_task_clone === true,
           scheduled_task_retries: data.scheduled_task_retries === true,

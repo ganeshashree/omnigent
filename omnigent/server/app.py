@@ -189,6 +189,7 @@ from omnigent.server.routes.sessions import (
 )
 from omnigent.server.routes.sharing import create_sharing_router
 from omnigent.server.routes.space_permissions import stores_space_grants
+from omnigent.server.routes.teams import create_teams_router
 from omnigent.server.routes.terminal_attach import create_terminal_attach_router
 from omnigent.server.routes.usage import create_usage_router
 from omnigent.server.routes.user_settings import create_user_settings_router
@@ -246,6 +247,7 @@ from omnigent.stores.project_store.access import (
 from omnigent.stores.scheduled_task_store import ScheduledTaskStore
 from omnigent.stores.scheduled_task_store.dispatch import ScheduledTaskDispatchStore
 from omnigent.stores.space_store import SpaceStore
+from omnigent.stores.team_store import TeamStore
 from omnigent.stores.user_settings_store import (
     open_user_settings_store,
     session_owner_title_instructions,
@@ -525,6 +527,8 @@ class ServerInfoResponse(BaseModel):
     # under the same conditions as ``scheduled_task_sharing``. Older servers that
     # advertise sharing lack the route.
     scheduled_task_shared_with_me: bool = False
+    # Teams whose members view, run and (when allowed) edit each other's automations.
+    teams: bool = False
     # ``GET /v1/scheduled-tasks/{id}/run-pull-requests``, the PRs of each run, served
     # beside ``session_pull_requests``. Older servers that store session PRs lack it.
     scheduled_task_run_pull_requests: bool = False
@@ -2046,6 +2050,7 @@ def create_app(
     project_store: ProjectStore | None = None,
     auth_provider: AuthProvider | None = None,
     host_store: HostStore | None = None,
+    team_store: TeamStore | None = None,
     account_store: Any | None = None,  # SqlAlchemyAccountStore — accounts mode only
     extra_routers: list[tuple[Any, str, list[str]]] | None = None,
     policy_modules: list[str] | None = None,
@@ -3034,6 +3039,14 @@ def create_app(
         return account_authority_scope(owner_id, generation)
 
     app.state.permission_store = permission_store
+    if team_store is None and permission_store is not None:
+        from omnigent.stores.permission_store.sqlalchemy_store import SqlAlchemyPermissionStore
+
+        if isinstance(permission_store, SqlAlchemyPermissionStore):
+            from omnigent.stores.team_store.sqlalchemy_store import SqlAlchemyTeamStore
+
+            # Teams live in the server's database, beside the grants they rely on.
+            team_store = SqlAlchemyTeamStore(permission_store.storage_location)
     app.state.host_store = host_store
     app.state.scheduled_task_store = scheduled_task_store
     app.state.mcp_gateway_backend = mcp_gateway_backend
@@ -4748,6 +4761,11 @@ def create_app(
                 and bool(app.state.one_time_automations_enabled),
                 "scheduled_task_sharing": automation_sharing,
                 "scheduled_task_shared_with_me": automation_sharing,
+                # Teams need signed-in users and a scheduled-task store to file automations in.
+                "teams": automations_enabled
+                and team_store is not None
+                and scheduled_task_store is not None
+                and auth_provider is not None,
                 "scheduled_task_clone": automations_enabled
                 and bool(app.state.scheduled_task_dispatch_enabled),
                 "scheduled_task_retries": automations_enabled
@@ -5144,9 +5162,24 @@ def create_app(
                 project_store=project_store,
                 automations=app.state.automations_available,
                 liveness_lookup=_bulk_session_liveness,
+                team_store=team_store,
             ),
             prefix="/v1",
             tags=["scheduled_tasks"],
+        )
+    if team_store is not None:
+        # Team automations are filed and run through the scheduled-tasks router above.
+        app.include_router(
+            create_teams_router(
+                team_store,
+                scheduled_task_store=scheduled_task_store,
+                permission_store=permission_store,
+                conversation_store=conversation_store,
+                auth_provider=auth_provider,
+                automations=app.state.automations_available,
+            ),
+            prefix="/v1",
+            tags=["teams"],
         )
     if space_store is not None:
         resolved_space_access = space_access or PermissionStoreSpaceAccess(

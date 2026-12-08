@@ -100,6 +100,16 @@ const TaskDetailPage = withPageView(
     lazy(() => import("@/pages/TaskDetailPage").then((m) => ({ default: m.TaskDetailPage }))),
   ),
 );
+const TeamsPage = withPageView(
+  "teams",
+  withPaneLoading(lazy(() => import("@/pages/TeamsPage").then((m) => ({ default: m.TeamsPage })))),
+);
+const TeamDetailPage = withPageView(
+  "teams.detail",
+  withPaneLoading(
+    lazy(() => import("@/pages/TeamDetailPage").then((m) => ({ default: m.TeamDetailPage }))),
+  ),
+);
 const WorkflowsPage = withPageView(
   "workflows",
   withPaneLoading(
@@ -159,6 +169,13 @@ function FeatureGatedPage({
   const info = useServerInfo();
   if (info === "loading") return loading !== undefined ? loading : <PaneLoading />;
   return isFeatureEnabled(info, feature) ? children : <NotFoundPage />;
+}
+
+// Teams need a multi-user server that advertises them.
+function TeamsGatedPage({ children }: { children: ReactNode }) {
+  const info = useServerInfo();
+  if (info === "loading") return <PaneLoading />;
+  return info.teams === true && !info.single_user ? children : <NotFoundPage />;
 }
 
 // With the board turned off in Settings, a project link opens that project's composer.
@@ -345,6 +362,22 @@ function AppRoutes({ basename }: AppProps) {
               }
             />
           </Route>
+          <Route
+            path={`${prefix}/teams`}
+            element={
+              <TeamsGatedPage>
+                <TeamsPage />
+              </TeamsGatedPage>
+            }
+          />
+          <Route
+            path={`${prefix}/teams/:teamId`}
+            element={
+              <TeamsGatedPage>
+                <TeamDetailPage />
+              </TeamsGatedPage>
+            }
+          />
           <Route
             path={`${prefix}/workflows`}
             element={

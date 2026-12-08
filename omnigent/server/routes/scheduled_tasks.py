@@ -73,6 +73,8 @@ from omnigent.server.routes._sessions.helpers import (
 )
 from omnigent.server.routes._sessions.orchestration import _list_status_with_starting
 from omnigent.server.routes.scheduled_task_permissions import (
+    EDIT_ROLES,
+    RUN_ROLES,
     ScheduledTaskViewerRole,
     agent_shared_target_guard,
     display_names_or_ids,
@@ -139,6 +141,7 @@ from omnigent.server.session_mcp_selection import (
     run_sandbox,
     session_mcp_services,
 )
+from omnigent.server.teams import share_with_members, team_automation_role
 from omnigent.server.workflows import require_workflows
 from omnigent.stores import AgentStore, ConversationStore, PermissionStore
 from omnigent.stores.artifact_store import ArtifactStore
@@ -156,6 +159,7 @@ from omnigent.stores.scheduled_task_store import (
     ScheduledTaskStore,
     encode_mcp_services,
 )
+from omnigent.stores.team_store import TeamStore
 from omnigent.tools.browser_agent_tools import (
     BROWSER_AGENT_TOOLS_CREATION_LABEL_KEYS,
     browser_agent_tools_creation_labels,
@@ -309,6 +313,8 @@ class CreateScheduledTaskRequest(BaseModel):
     workflow_id: str | None = Field(default=None, min_length=1)
     # This run's specifics, sent after the workflow's run request; only with workflow_id.
     workflow_details: str | None = None
+    # Files the automation under a team the caller belongs to.
+    team_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def _validate_create(self) -> CreateScheduledTaskRequest:
@@ -511,6 +517,7 @@ def _to_response(
     next_run_at: str | None = None,
     viewer_role: ScheduledTaskViewerRole = "owner",
     owner_display_name: str | None = None,
+    team_id: str | None = None,
 ) -> dict[str, Any]:
     """Serialize a :class:`ScheduledTask` to a JSON-safe dict.
 
@@ -530,6 +537,7 @@ def _to_response(
     :param viewer_role: ``"owner"``, or ``"viewer"`` for someone it is shared with,
         who may only read it.
     :param owner_display_name: The owner's name for a viewer; ``None`` for the owner.
+    :param team_id: The team the automation is filed under, if any.
     """
     workflow_id, workflow_details = _task_workflow(task)
     return {
@@ -571,6 +579,7 @@ def _to_response(
         "viewer_role": viewer_role,
         "owner_display_name": owner_display_name,
         "shareable": shareable,
+        "team_id": team_id,
     }
 
 
@@ -820,6 +829,7 @@ def create_scheduled_tasks_router(
     project_store: ProjectStore | None = None,
     automations: DeploymentGate = True,
     liveness_lookup: Callable[[list[str]], dict[str, SessionLiveness]] | None = None,
+    team_store: TeamStore | None = None,
 ) -> APIRouter:
     """Build the scheduled-tasks router.
 
@@ -835,6 +845,8 @@ def create_scheduled_tasks_router(
     :param liveness_lookup: Shared bulk session liveness; masks stale approval counts.
     :param auth_provider: Auth provider used to identify the requesting user.
         ``None`` disables auth (owner resolves to ``"local"``).
+    :param team_store: Teams whose members view, run and edit team automations.
+        ``None`` disables teams.
     :returns: A configured :class:`APIRouter`.
     """
 
@@ -1016,9 +1028,9 @@ def create_scheduled_tasks_router(
     async def _require_readable(
         request: Request, scheduled_task_id: str
     ) -> tuple[ScheduledTask, ScheduledTaskViewerRole]:
-        """Load a task its owner or a recipient may read, or raise ``_require_owned``'s 404.
+        """Load a task its owner, a team member or a recipient may read, or raise a 404.
 
-        Only read routes use this; every change stays owner-only.
+        Read routes use this; :func:`_require_role` narrows it for run and edit.
         """
         owner = _owner(request)
         caller_id = None if owner == RESERVED_USER_LOCAL else owner
@@ -1026,7 +1038,7 @@ def create_scheduled_tasks_router(
         # Proactive tasks stay hidden here too, as in ``_require_owned``.
         role = (
             await asyncio.to_thread(
-                scheduled_task_viewer_role, request, task, caller_id, permission_store
+                scheduled_task_viewer_role, request, task, caller_id, permission_store, team_store
             )
             if task is not None and not is_proactive_task(task)
             else None
@@ -1034,6 +1046,37 @@ def create_scheduled_tasks_router(
         if task is None or role is None:
             raise OmnigentError("Scheduled task not found", code=ErrorCode.NOT_FOUND)
         return task, role
+
+    async def _require_role(
+        request: Request, scheduled_task_id: str, allowed: frozenset[str], action: str
+    ) -> tuple[ScheduledTask, ScheduledTaskViewerRole]:
+        """Load a task the caller may *action*.
+
+        A recipient gets the 404 a missing task gives, as before teams; a team member
+        who may not take the action gets 403.
+        """
+        task, role = await _require_readable(request, scheduled_task_id)
+        if role == "viewer" and role not in allowed:
+            raise OmnigentError("Scheduled task not found", code=ErrorCode.NOT_FOUND)
+        if role not in allowed:
+            raise OmnigentError(
+                f"Only the automation's owner{' or editors' if 'editor' in allowed else ''} "
+                f"can {action} it",
+                code=ErrorCode.FORBIDDEN,
+            )
+        return task, role
+
+    async def _team_id_for(task_id: str) -> str | None:
+        if team_store is None:
+            return None
+        return await asyncio.to_thread(team_store.team_for_automation, task_id)
+
+    async def _require_team_member(team_id: str, caller: str) -> None:
+        if team_store is None or caller == RESERVED_USER_LOCAL:
+            raise OmnigentError("Teams are not enabled on this server", code=ErrorCode.NOT_FOUND)
+        member = await asyncio.to_thread(team_store.get_member, team_id, caller)
+        if member is None:
+            raise OmnigentError("Team not found", code=ErrorCode.NOT_FOUND)
 
     async def _owner_display_names(tasks: list[ScheduledTask]) -> dict[str, str]:
         """Display names for the owners of tasks shown to a recipient, in one batch."""
@@ -1668,6 +1711,13 @@ def create_scheduled_tasks_router(
         )
         await require_automation_scope(request, body.session_id, body.project_id, rrule=body.rrule)
         _reject_proactive_agent(body.agent_id)
+        if body.team_id is not None:
+            if request_from_agent(request) or body.kind != "automation":
+                raise OmnigentError(
+                    "Only a person can file an automation under a team",
+                    code=ErrorCode.INVALID_INPUT,
+                )
+            await _require_team_member(body.team_id, owner)
         workflow: Workflow | None = None
         if body.workflow_id is not None:
             # Each of its runs is a run of the workflow, in a session of its own.
@@ -1866,6 +1916,8 @@ def create_scheduled_tasks_router(
             request.app.state, "scheduled_task_dispatch_enabled", False
         ):
             scheduler.add(task)
+        if body.team_id is not None:
+            await _file_under_team(request, task, body.team_id)
         # A freshly created task has no runs (last_run_status is None); its
         # next_run_at comes from the legacy timer or the persisted schedule.
         return _to_response(
@@ -1873,6 +1925,20 @@ def create_scheduled_tasks_router(
             shareable=scheduled_task_shareable(permission_store, task.id),
             hide_trigger_rrule=_hides_trigger_rrule(request),
             next_run_at=_next_run_at(task, request),
+            team_id=body.team_id,
+        )
+
+    async def _file_under_team(request: Request, task: ScheduledTask, team_id: str) -> None:
+        """File a new automation under *team_id* and share its runs with the members."""
+        assert team_store is not None
+        await asyncio.to_thread(team_store.link_automation, team_id, task.id)
+        members = await asyncio.to_thread(team_store.list_members, team_id)
+        await share_with_members(
+            task,
+            [member.user_id for member in members],
+            permission_store=permission_store,
+            conversation_store=conversation_store,
+            app_state=request.app.state,
         )
 
     @router.put("/scheduled-tasks/default-timezone")
@@ -1934,6 +2000,11 @@ def create_scheduled_tasks_router(
         force_fail_stale_runs(store, running)
         latest_status = store.list_latest_run_status_for_tasks(task_ids)
         hide_trigger_rrule = _hides_trigger_rrule(request)
+        task_teams = (
+            await asyncio.to_thread(team_store.teams_for_automations, task_ids)
+            if team_store is not None
+            else {}
+        )
         return {
             "scheduled_tasks": [
                 _to_response(
@@ -1942,6 +2013,7 @@ def create_scheduled_tasks_router(
                     hide_trigger_rrule=hide_trigger_rrule,
                     last_run_status=latest_status.get(t.id),
                     next_run_at=_next_run_at(t, request),
+                    team_id=task_teams.get(t.id),
                 )
                 for t in tasks
             ]
@@ -2045,6 +2117,17 @@ def create_scheduled_tasks_router(
         latest_status = await asyncio.to_thread(store.list_latest_run_status_for_tasks, ids)
         names = await _owner_display_names(tasks)
         hide_trigger_rrule = _hides_trigger_rrule(request)
+        task_teams = (
+            await asyncio.to_thread(team_store.teams_for_automations, ids)
+            if team_store is not None
+            else {}
+        )
+        # A team automation is shared with its members, who may also run it.
+        roles: dict[str, ScheduledTaskViewerRole] = {}
+        for task_id in task_teams:
+            team_role = await asyncio.to_thread(team_automation_role, team_store, task_id, owner)
+            if team_role is not None:
+                roles[task_id] = team_role
         return {
             "scheduled_tasks": [
                 _to_response(
@@ -2053,13 +2136,152 @@ def create_scheduled_tasks_router(
                     hide_trigger_rrule=hide_trigger_rrule,
                     last_run_status=latest_status.get(task.id),
                     next_run_at=_next_run_at(task, request),
-                    viewer_role="viewer",
+                    viewer_role=roles.get(task.id, "viewer"),
                     owner_display_name=names.get(task.user_id or "", task.user_id),
+                    team_id=task_teams.get(task.id),
                 )
                 for task in tasks
             ],
             "next_cursor": next_cursor,
         }
+
+    @router.get("/teams/{team_id}/automations")
+    async def list_team_automations(request: Request, team_id: str) -> dict[str, Any]:
+        """List the automations filed under a team the caller belongs to.
+
+        Each item has the list's shape, with the caller's ``viewer_role``: ``"owner"``,
+        ``"editor"`` (may edit and run) or ``"runner"`` (may view and run).
+
+        :raises OmnigentError: 404 when the caller isn't a member, 403 for an agent.
+        """
+        if request_from_agent(request):
+            raise OmnigentError(
+                "Agents cannot list a team's automations", code=ErrorCode.FORBIDDEN
+            )
+        caller = _owner(request)
+        await _require_team_member(team_id, caller)
+        assert team_store is not None
+        task_ids = await asyncio.to_thread(team_store.list_automation_ids, team_id)
+        loaded = await asyncio.to_thread(store.get_many, task_ids)
+        tasks = [
+            task
+            for task_id in task_ids
+            if (task := loaded.get(task_id)) is not None
+            and task.state != "deleted"
+            and task.kind == "automation"
+            and not is_proactive_task(task)
+        ]
+        ids = [task.id for task in tasks]
+        latest_status = await asyncio.to_thread(store.list_latest_run_status_for_tasks, ids)
+        names = await _owner_display_names(tasks)
+        hide_trigger_rrule = _hides_trigger_rrule(request)
+        items = []
+        for task in tasks:
+            role: ScheduledTaskViewerRole
+            if owns_scheduled_task(task, caller):
+                role = "owner"
+            elif await asyncio.to_thread(team_store.is_editor, task.id, caller):
+                role = "editor"
+            else:
+                role = "runner"
+            items.append(
+                _to_response(
+                    task,
+                    shareable=scheduled_task_shareable(permission_store, task.id),
+                    hide_trigger_rrule=hide_trigger_rrule,
+                    last_run_status=latest_status.get(task.id),
+                    next_run_at=_next_run_at(task, request),
+                    viewer_role=role,
+                    owner_display_name=None
+                    if role == "owner"
+                    else names.get(task.user_id or "", task.user_id),
+                    team_id=team_id,
+                )
+            )
+        return {"scheduled_tasks": items}
+
+    async def _editors_response(task_id: str, team_id: str, can_manage: bool) -> dict[str, Any]:
+        assert team_store is not None
+        editors = await asyncio.to_thread(team_store.list_editors, task_id)
+        names = (
+            await asyncio.to_thread(display_names_or_ids, permission_store, editors)
+            if permission_store is not None and editors
+            else {}
+        )
+        return {
+            "scheduled_task_id": task_id,
+            "team_id": team_id,
+            "can_manage": can_manage,
+            "editors": [
+                {"user_id": user_id, "display_name": names.get(user_id, user_id)}
+                for user_id in editors
+            ],
+        }
+
+    async def _owned_team_automation(
+        request: Request, scheduled_task_id: str
+    ) -> tuple[ScheduledTask, str]:
+        """The caller's own team automation and its team, for changing who may edit it."""
+        if request_from_agent(request):
+            raise OmnigentError(
+                "Agents cannot change who may edit an automation", code=ErrorCode.FORBIDDEN
+            )
+        task, role = await _require_readable(request, scheduled_task_id)
+        if role != "owner":
+            raise OmnigentError(
+                "Only the automation's owner can change who may edit it",
+                code=ErrorCode.FORBIDDEN,
+            )
+        team_id = await _team_id_for(task.id)
+        if team_id is None:
+            raise OmnigentError(
+                "Only an automation filed under a team has editors",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        return task, team_id
+
+    @router.get("/scheduled-tasks/{scheduled_task_id}/editors")
+    async def list_scheduled_task_editors(
+        request: Request, scheduled_task_id: str
+    ) -> dict[str, Any]:
+        """List the team members who may edit a team automation besides its owner."""
+        task, role = await _require_readable(request, scheduled_task_id)
+        team_id = await _team_id_for(task.id)
+        if team_id is None:
+            raise OmnigentError(
+                "Only an automation filed under a team has editors",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        return await _editors_response(task.id, team_id, role == "owner")
+
+    @router.put("/scheduled-tasks/{scheduled_task_id}/editors/{target_user_id:path}")
+    async def grant_scheduled_task_edit(
+        request: Request, scheduled_task_id: str, target_user_id: str
+    ) -> dict[str, Any]:
+        """Let a member of the automation's team edit it. Owner only."""
+        task, team_id = await _owned_team_automation(request, scheduled_task_id)
+        assert team_store is not None
+        if target_user_id == task.user_id:
+            raise OmnigentError(
+                "The automation's owner can already edit it", code=ErrorCode.INVALID_INPUT
+            )
+        if await asyncio.to_thread(team_store.get_member, team_id, target_user_id) is None:
+            raise OmnigentError(
+                "Only a member of the automation's team can be given edit access",
+                code=ErrorCode.INVALID_INPUT,
+            )
+        await asyncio.to_thread(team_store.add_editor, task.id, target_user_id, _owner(request))
+        return await _editors_response(task.id, team_id, True)
+
+    @router.delete("/scheduled-tasks/{scheduled_task_id}/editors/{target_user_id:path}")
+    async def revoke_scheduled_task_edit(
+        request: Request, scheduled_task_id: str, target_user_id: str
+    ) -> dict[str, Any]:
+        """Take away a member's edit access to a team automation. Owner only."""
+        task, team_id = await _owned_team_automation(request, scheduled_task_id)
+        assert team_store is not None
+        await asyncio.to_thread(team_store.remove_editor, task.id, target_user_id)
+        return await _editors_response(task.id, team_id, True)
 
     @router.get("/scheduled-tasks/{scheduled_task_id}")
     async def get_scheduled_task(
@@ -2076,7 +2298,7 @@ def create_scheduled_tasks_router(
         force_fail_stale_runs(store, running)
         latest_status = store.list_latest_run_status_for_tasks([task.id])
         owner_name = None
-        if role == "viewer":
+        if role != "owner":
             owner_name = (await _owner_display_names([task])).get(task.user_id or "", task.user_id)
         return _to_response(
             task,
@@ -2086,6 +2308,7 @@ def create_scheduled_tasks_router(
             next_run_at=_next_run_at(task, request),
             viewer_role=role,
             owner_display_name=owner_name,
+            team_id=await _team_id_for(task.id),
         )
 
     @router.get("/scheduled-tasks/{scheduled_task_id}/runs")
@@ -2124,12 +2347,13 @@ def create_scheduled_tasks_router(
         """
         _, role = await _require_readable(request, scheduled_task_id)
         runs, next_cursor = store.list_runs(scheduled_task_id, limit=limit, after_id=after)
-        if role != "viewer":
+        if role == "owner":
             for session_id in dict.fromkeys(run.conversation_id for run in runs):
                 if session_id is not None:
                     await require_session_scope(request, session_id, "read")
         runs = force_fail_stale_runs(store, runs)
-        if role == "viewer":
+        # Only the owner reads its sessions' details; others see each run's outcome.
+        if role != "owner":
             return {
                 "runs": [_run_to_response(r, include_error_detail=False) for r in runs],
                 "next_cursor": next_cursor,
@@ -2215,7 +2439,7 @@ def create_scheduled_tasks_router(
         from omnigent.server.session_journal import entry_to_response, open_store
 
         _, role = await _require_readable(request, scheduled_task_id)
-        if role == "viewer":
+        if role != "owner":
             return {"runs": [], "next_cursor": None}
         runs, next_cursor = store.list_runs(scheduled_task_id, limit=limit, after_id=after)
         journal = open_store(conversation_store)
@@ -2279,7 +2503,7 @@ def create_scheduled_tasks_router(
 
         _, role = await _require_readable(request, scheduled_task_id)
         empty: dict[str, Any] = {"runs": [], "refresh_pending": False, "next_cursor": None}
-        if role == "viewer":
+        if role != "owner":
             return empty
         runs, next_cursor = store.list_runs(scheduled_task_id, limit=limit, after_id=after)
         pull_request_store = server_prs.open_store(conversation_store)
@@ -2400,9 +2624,8 @@ def create_scheduled_tasks_router(
         ``503`` when the scheduler subsystem is not running.
         The database scheduler also returns ``run_id`` to identify the queued run.
         """
-        owner = _owner(request)
-        owner_id = None if owner == RESERVED_USER_LOCAL else owner
-        task = _require_owned(scheduled_task_id, owner_id)
+        # Team members may run a team automation; it still runs as its owner.
+        task, _ = await _require_role(request, scheduled_task_id, RUN_ROLES, "run")
         _refuse_timer(task)
         restricted = await require_automation_scope(request, task.session_id, task.project_id)
         authorized_session = task.session_id if restricted else None
@@ -2457,8 +2680,10 @@ def create_scheduled_tasks_router(
             conversation_store=conversation_store,
             permission_store=permission_store,
         )
-        owner_id = None if owner == RESERVED_USER_LOCAL else owner
-        stored = _require_owned(scheduled_task_id, owner_id)
+        stored, role = await _require_role(request, scheduled_task_id, EDIT_ROLES, "edit")
+        # An editor saves the change on the owner's behalf: runs stay the owner's.
+        owner = stored.user_id or RESERVED_USER_LOCAL
+        owner_id = stored.user_id
         await require_automation_scope(
             request, stored.session_id, stored.project_id, rrule=stored.rrule
         )
@@ -2794,12 +3019,18 @@ def create_scheduled_tasks_router(
         if cancellation is not None:
             raise cancellation
         latest_status = store.list_latest_run_status_for_tasks([updated.id])
+        owner_name = None
+        if role != "owner":
+            owner_name = (await _owner_display_names([updated])).get(owner, owner)
         return _to_response(
             updated,
             shareable=scheduled_task_shareable(permission_store, updated.id),
             hide_trigger_rrule=_hides_trigger_rrule(request),
             last_run_status=latest_status.get(updated.id),
             next_run_at=_next_run_at(updated, request),
+            viewer_role=role,
+            owner_display_name=owner_name,
+            team_id=await _team_id_for(updated.id),
         )
 
     @router.delete("/scheduled-tasks/{scheduled_task_id}")
@@ -2849,6 +3080,8 @@ def create_scheduled_tasks_router(
             raise
         # After the task, so a grant racing the delete is refused rather than left behind.
         await delete_task_grants(permission_store, scheduled_task_id)
+        if team_store is not None:
+            await asyncio.to_thread(team_store.unlink_automation, scheduled_task_id)
         scheduler = _scheduler(request)
         if scheduler is not None and not getattr(
             request.app.state, "scheduled_task_dispatch_enabled", False

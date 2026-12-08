@@ -49,10 +49,14 @@ import {
   automationDetailActions,
 } from "@/components/scheduled/automationDetailActions";
 import {
-  automationOwnerName,
+  automationOwnerLine,
+  canEditAutomation,
+  canRunAutomation,
+  editReason,
   isSharedWithViewer,
   OWNER_ONLY_REASONS,
 } from "@/components/scheduled/ownerOnlyActions";
+import { TeamAutomationEditDialog } from "@/components/teams/TeamAutomationEditDialog";
 import { DisabledActionTooltip } from "@/components/DisabledActionTooltip";
 import { PermissionsModal } from "@/components/PermissionsModal";
 import {
@@ -191,6 +195,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
   const runNowMutation = useRunScheduledTaskNow();
 
   const [editOpen, setEditOpen] = useState(false);
+  // A team editor edits a teammate's automation in the focused form.
+  const [teamEditOpen, setTeamEditOpen] = useState(false);
   const viewerId = useViewerId();
   const [shareOpen, setShareOpen] = useState(false);
   // A session's share dialog links here with the share parameter to open this one.
@@ -389,6 +395,9 @@ function TaskDetail({ taskId }: { taskId: string }) {
       : (permissionOption?.label ?? task.permissionMode);
   const scheduleSummary = describeSchedule(task.rrule, task.timezone);
   const readOnly = isSharedWithViewer(task);
+  const canRun = canRunAutomation(task);
+  const canEdit = canEditAutomation(task);
+  const openEdit = () => (readOnly ? setTeamEditOpen(true) : setEditOpen(true));
   const canShare = canShareAutomation(info, viewerId, task.ownerUserId);
   // As for sessions, a reason such as sharing off disables Share rather than hiding it.
   const shareDisabledReason = automationShareDisabledReason(info, task);
@@ -399,6 +408,8 @@ function TaskDetail({ taskId }: { taskId: string }) {
   // The header buttons' states, shared with ⌘K's automation commands.
   const actions = automationDetailActions({
     readOnly,
+    canRun,
+    canEdit,
     busy,
     triggerMode,
     runStarting: awaitingRunRow,
@@ -498,7 +509,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
         actions={actions}
         run={{
           "run-now": handleRunNow,
-          edit: () => setEditOpen(true),
+          edit: openEdit,
           share: () => setShareOpen(true),
           pause: handlePauseToggle,
           resume: handlePauseToggle,
@@ -516,8 +527,17 @@ function TaskDetail({ taskId }: { taskId: string }) {
           </h1>
           {readOnly && (
             <p className="text-sm text-muted-foreground" data-testid="task-detail-owner">
-              Shared by {automationOwnerName(task)}
+              {automationOwnerLine(task)}
             </p>
+          )}
+          {task.teamId && (
+            <Link
+              to={`/teams/${task.teamId}`}
+              className="text-sm text-muted-foreground hover:underline"
+              data-testid="task-detail-team"
+            >
+              View team
+            </Link>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -570,14 +590,14 @@ function TaskDetail({ taskId }: { taskId: string }) {
               </Button>
             ))
           )}
-          <OwnerOnly readOnly={readOnly} label="Edit automation" reason={OWNER_ONLY_REASONS.edit}>
+          <OwnerOnly readOnly={!canEdit} label="Edit automation" reason={editReason(task, "edit")}>
             <Button
               variant="ghost"
               size="icon-sm"
               aria-label="Edit automation"
               data-testid="task-detail-edit"
               disabled={!actionAvailable("edit")}
-              onClick={() => setEditOpen(true)}
+              onClick={openEdit}
             >
               <PencilIcon className="size-4" />
             </Button>
@@ -599,7 +619,7 @@ function TaskDetail({ taskId }: { taskId: string }) {
             </Button>
           </OwnerOnly>
           {!triggerMode && (
-            <OwnerOnly readOnly={readOnly} label="Run now" reason={OWNER_ONLY_REASONS.runNow}>
+            <OwnerOnly readOnly={!canRun} label="Run now" reason={OWNER_ONLY_REASONS.runNow}>
               <Button
                 data-testid="task-detail-run-now"
                 disabled={!actionAvailable("run-now")}
@@ -627,9 +647,9 @@ function TaskDetail({ taskId }: { taskId: string }) {
       <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
         {/* ON = active. handlePauseToggle derives the next state from `paused`. */}
         <OwnerOnly
-          readOnly={readOnly}
+          readOnly={!canEdit}
           label={paused ? "Resume automation" : "Pause automation"}
-          reason={paused ? OWNER_ONLY_REASONS.resume : OWNER_ONLY_REASONS.pause}
+          reason={editReason(task, paused ? "resume" : "pause")}
         >
           <Switch
             aria-label={paused ? "Resume automation" : "Pause automation"}
@@ -844,6 +864,12 @@ function TaskDetail({ taskId }: { taskId: string }) {
           onOpenChange={setEditOpen}
           editingTask={task}
           sessionLink={sessionLink}
+        />
+      )}
+      {readOnly && canEdit && (
+        <TeamAutomationEditDialog
+          task={teamEditOpen ? task : null}
+          onOpenChange={setTeamEditOpen}
         />
       )}
       {canShare && !shareDisabledReason && (

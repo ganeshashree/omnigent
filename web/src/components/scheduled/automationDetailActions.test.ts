@@ -10,7 +10,7 @@ import {
   automationDetailActions,
   RUN_IN_PROGRESS,
 } from "./automationDetailActions";
-import { OWNER_ONLY_REASONS } from "./ownerOnlyActions";
+import { OWNER_ONLY_REASONS, TEAM_EDITOR_REASONS } from "./ownerOnlyActions";
 
 const FACTS: AutomationDetailFacts = {
   readOnly: false,
@@ -33,6 +33,21 @@ function actionsFor(overrides: Partial<AutomationDetailFacts>) {
 }
 
 describe("automationDetailActions", () => {
+  it("lets a team runner run, and a team editor also edit and pause, but neither delete", () => {
+    const runner = actionsFor({ readOnly: true, canRun: true, canEdit: false });
+    expect(runner.reason("run-now")).toBeUndefined();
+    expect(runner.reason("edit")).toBe(TEAM_EDITOR_REASONS.edit);
+    expect(runner.reason("pause")).toBe(TEAM_EDITOR_REASONS.pause);
+    const editor = actionsFor({ readOnly: true, canRun: true, canEdit: true });
+    expect([editor.reason("run-now"), editor.reason("edit"), editor.reason("pause")]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(editor.reason("delete")).toBe(OWNER_ONLY_REASONS.delete);
+    expect(editor.reason("share")).toBe(OWNER_ONLY_REASONS.share);
+  });
+
   it("offers the owner's actions, with Pause or Resume for the current state", () => {
     expect(actionsFor({}).listed).toEqual(["run-now", "edit", "share", "pause", "delete"]);
     expect(actionsFor({ paused: true }).listed).toContain("resume");
