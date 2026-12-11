@@ -9,6 +9,12 @@ runs' sessions in their own Omnigent Automation folder.
 
 ## Sub-features
 
+- `team-automations`: on multi-user servers with teams, a collapsed Teams
+  section above the Automations list expands to list the viewer's teams and
+  their automation counts. Each team expands independently to show its automation
+  cards inline on the same page. Membership loads when Teams opens; automations
+  load when their team opens. Both levels show loading, empty and retryable error
+  states. The cards retain their existing role-based actions.
 - `share-action`: Share appears on an automation's detail page and in its row's
   ⋯ and right-click menus only when the server advertises
   `scheduled_task_sharing`, the server is not single-user, and the viewer owns
@@ -118,6 +124,9 @@ runs' sessions in their own Omnigent Automation folder.
 
 ## How to get to it (user POV)
 
+- **Team automations:** open Automations, expand Teams above the automation
+  list, then expand a team to see its automation cards on the same page. Collapse
+  a team or the entire Teams section to hide its contents.
 - **Automation detail page:** open Automations, select an automation you own,
   then the Share button left of Edit in the header.
 - **Automations list:** open an owned automation's ⋯ menu, or right-click its
@@ -154,11 +163,14 @@ the
 uses, because the session Share button is disabled on a local server.
 
 - **Every sub-feature (component tests):**
+  `web/src/components/scheduled/AutomationTeamsSection.test.tsx` (team
+  nested expansion/collapse, lazy membership and automation loading,
+  empty/error/retry states, keyboard controls, and staying on the same route),
   `web/src/components/PermissionsModal.test.tsx` (sharing an automation; a grants
   list that fails to load; a session an automation manages),
   `web/src/pages/TaskDetailPage.test.tsx` (sharing),
   `web/src/pages/TasksPage.test.tsx` (sharing from the row menu; cloning from the
-  row menu),
+  row menu; team automation cards and member Run actions inline),
   `web/src/components/scheduled/ScheduledTaskRow.test.tsx`,
   `web/src/hooks/usePermissions.test.tsx`, `web/src/hooks/useScheduledTasks.test.tsx`
   and `web/src/lib/permissionsApi.test.ts`. The recipient's side:

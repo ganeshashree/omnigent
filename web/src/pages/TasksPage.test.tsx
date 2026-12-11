@@ -17,6 +17,16 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type * as AutomationListPaletteCommandsModule from "@/components/scheduled/automationListPaletteCommands";
 import { usePaletteCommandsStore } from "@/store/paletteCommands";
 import { registeredPaletteCommands } from "@/test/paletteCommands";
+import { renderWithQueryClient } from "@/test/renderWithQueryClient";
+import { listTeamAutomations, listTeams } from "@/lib/teamsApi";
+import type * as TeamsApiModule from "@/lib/teamsApi";
+
+// Team membership and automations are API responses; render real query hooks and cards.
+vi.mock("@/lib/teamsApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof TeamsApiModule>()),
+  listTeams: vi.fn(),
+  listTeamAutomations: vi.fn(),
+}));
 
 // Counts renders of the list's ⌘K commands, which render nothing themselves.
 const listPaletteCommands = vi.hoisted(() => ({ renders: 0 }));
@@ -173,6 +183,8 @@ function setSharedPages(
 
 const analytics = vi.fn();
 beforeEach(() => {
+  vi.mocked(listTeams).mockReset().mockResolvedValue([]);
+  vi.mocked(listTeamAutomations).mockReset().mockResolvedValue([]);
   fetchNextSharedPage.mockReset();
   setSharedPages(undefined);
   analytics.mockReset();
@@ -222,7 +234,7 @@ function renderPage(
   basename = "",
   info: typeof SERVER_INFO_OFFLINE_FALLBACK = TRIGGER_INFO,
 ) {
-  return render(
+  return renderWithQueryClient(
     <CapabilitiesProvider info={info}>
       <TooltipProvider>
         <MemoryRouter initialEntries={[`${basename}${path}`]}>
@@ -314,6 +326,53 @@ describe("TasksPage list", () => {
     expect(within(row).getByTestId("task-schedule-line").textContent).toContain(
       "Weekdays at 8:00 AM",
     );
+  });
+
+  it("places the collapsed Teams section above the automation list", () => {
+    setTasks([task()]);
+    renderPage("/tasks", "", { ...TRIGGER_INFO, teams: true, single_user: false });
+    const teams = screen.getByRole("button", { name: "Teams" });
+    expect(teams).toHaveAttribute("aria-expanded", "false");
+    expect(
+      teams.compareDocumentPosition(screen.getByTestId("tasks-list")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("shows real automation cards inline in a team and lets a member run them", async () => {
+    setTasks([]);
+    vi.mocked(listTeams).mockResolvedValue([
+      {
+        id: "launch-id",
+        name: "Launch team",
+        description: null,
+        createdBy: "owner",
+        createdAt: 1,
+        role: "member",
+        memberCount: 2,
+        automationCount: 1,
+      },
+    ]);
+    vi.mocked(listTeamAutomations).mockResolvedValue([
+      task({
+        name: "Daily release brief",
+        ownerUserId: "owner",
+        teamId: "launch-id",
+        viewerRole: "runner",
+      }),
+    ]);
+    renderPage("/tasks", "", { ...TRIGGER_INFO, teams: true, single_user: false });
+    fireEvent.click(screen.getByRole("button", { name: "Teams" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Launch team 1 automation" }));
+    const row = await within(
+      screen.getByRole("region", { name: "Launch team automations" }),
+    ).findByTestId("scheduled-task-row");
+    expect(within(row).getByText("Daily release brief")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Automations" })).toBeVisible();
+    fireEvent.pointerDown(within(row).getByTestId("task-row-menu"), { button: 0 });
+    expect(await screen.findByTestId("task-edit")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("task-run-now"));
+    expect(runNowMutate).toHaveBeenCalledWith("st_1", expect.any(Object));
   });
 
   it("paused rows: pill only — no dimming, no '· Paused' suffix, no status circle", () => {

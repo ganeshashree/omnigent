@@ -40,6 +40,7 @@ import { CreateScheduledTaskDialog } from "@/components/scheduled/CreateSchedule
 import { TeamAutomationEditDialog } from "@/components/teams/TeamAutomationEditDialog";
 import { AutomationListPaletteCommands } from "@/components/scheduled/automationListPaletteCommands";
 import { AutomationsIntro } from "@/components/scheduled/AutomationsIntro";
+import { AutomationTeamsSection } from "@/components/scheduled/AutomationTeamsSection";
 import { ScheduledTaskRow } from "@/components/scheduled/ScheduledTaskRow";
 import { AUTOMATION_TEMPLATES } from "@/components/scheduled/automationTemplates";
 import { SESSION_LINK_ID_PLACEHOLDER } from "@/components/scheduled/triggerTemplates";
@@ -369,6 +370,21 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
 
   const hasAnyTasks = (tasks ?? []).length > 0;
   const hasAnyShared = sharedTasks.length > 0;
+  const renderAutomation = (task: ScheduledTask) => (
+    <ScheduledTaskRow
+      key={task.id}
+      task={task}
+      now={now}
+      busy={busyId === task.id}
+      onEdit={handleEdit}
+      onPauseToggle={handlePauseToggle}
+      onRunNow={handleRunNow}
+      onDelete={handleDelete}
+      onShare={canShareAutomation(info, viewerId, task.ownerUserId) ? handleShare : undefined}
+      shareDisabledReason={automationShareDisabledReason(info, task)}
+      onClone={cloneAvailable ? handleClone : undefined}
+    />
+  );
   const listControls = (hasAny: boolean) => (
     <TaskListControls
       search={search}
@@ -446,6 +462,8 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
           New
         </Button>
       </div>
+
+      <AutomationTeamsSection renderAutomation={renderAutomation} />
 
       <Tabs
         value={view}
@@ -526,23 +544,7 @@ export function TasksPage({ templatesOnly = false }: { templatesOnly?: boolean }
             <EmptyState hasAny={hasAnyTasks} />
           ) : (
             <div className="flex flex-col gap-2" data-testid="tasks-list">
-              {filtered.map((task) => (
-                <ScheduledTaskRow
-                  key={task.id}
-                  task={task}
-                  now={now}
-                  busy={busyId === task.id}
-                  onEdit={handleEdit}
-                  onPauseToggle={handlePauseToggle}
-                  onRunNow={handleRunNow}
-                  onDelete={handleDelete}
-                  onShare={
-                    canShareAutomation(info, viewerId, task.ownerUserId) ? handleShare : undefined
-                  }
-                  shareDisabledReason={automationShareDisabledReason(info, task)}
-                  onClone={cloneAvailable ? handleClone : undefined}
-                />
-              ))}
+              {filtered.map(renderAutomation)}
             </div>
           )}
           {!isError && !isLoading && filter === "all" && !search.trim() && triggersSupported && (
