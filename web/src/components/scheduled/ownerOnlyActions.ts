@@ -22,6 +22,16 @@ export const TEAM_EDITOR_REASONS = {
 } as const;
 
 type RoleFields = Pick<ScheduledTask, "viewerRole">;
+type TeamActionFields = RoleFields & Partial<Pick<ScheduledTask, "executionTarget">>;
+
+/** Why a team member can't run or change a team automation on its owner's machine. */
+export const OWNER_MACHINE_REASON =
+  "This team automation runs on its owner's machine, so only its owner can run or change it.";
+
+/** Teammates act only on team automations that run in a managed sandbox. */
+function runsInSandbox(task: TeamActionFields): boolean {
+  return task.executionTarget === "managed_sandbox";
+}
 
 /** Whether the viewer doesn't own this automation: it's shared with them or their team's. */
 export function isSharedWithViewer(task: RoleFields): boolean {
@@ -34,18 +44,22 @@ export function isTeamMemberRole(task: RoleFields): boolean {
 }
 
 /** Whether the viewer may run the automation now: its owner or a team member. */
-export function canRunAutomation(task: RoleFields): boolean {
-  return !isSharedWithViewer(task) || isTeamMemberRole(task);
+export function canRunAutomation(task: TeamActionFields): boolean {
+  return !isSharedWithViewer(task) || (isTeamMemberRole(task) && runsInSandbox(task));
 }
 
 /** Whether the viewer may edit, pause or resume it: its owner or a team editor. */
-export function canEditAutomation(task: RoleFields): boolean {
-  return !isSharedWithViewer(task) || task.viewerRole === "editor";
+export function canEditAutomation(task: TeamActionFields): boolean {
+  return !isSharedWithViewer(task) || (task.viewerRole === "editor" && runsInSandbox(task));
 }
 
 /** Why the viewer can't take an edit-like action, by role. */
-export function editReason(task: RoleFields, action: keyof typeof TEAM_EDITOR_REASONS): string {
-  return isTeamMemberRole(task) ? TEAM_EDITOR_REASONS[action] : OWNER_ONLY_REASONS[action];
+export function editReason(
+  task: TeamActionFields,
+  action: keyof typeof TEAM_EDITOR_REASONS,
+): string {
+  if (!isTeamMemberRole(task)) return OWNER_ONLY_REASONS[action];
+  return runsInSandbox(task) ? TEAM_EDITOR_REASONS[action] : OWNER_MACHINE_REASON;
 }
 
 /** The owner's name as the server gives it to a viewer, else their ID. */

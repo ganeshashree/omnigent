@@ -326,25 +326,27 @@ function MembersSection({
   return (
     <section data-testid="team-members">
       <h2 className="mb-2 text-sm font-medium text-muted-foreground">Members ({members.length})</h2>
-      <form className="mb-3 flex gap-2" onSubmit={submit}>
-        <Input
-          value={userId}
-          onChange={(event) => setUserId(event.currentTarget.value)}
-          placeholder="Add by email or username, e.g. bob@example.com"
-          data-testid="team-add-member-input"
-          componentId="teams.members.add.input"
-        />
-        <Button
-          type="submit"
-          variant="outline"
-          disabled={userId.trim() === "" || addMember.isPending}
-          data-testid="team-add-member"
-          componentId="teams.members.add"
-        >
-          <UserPlusIcon className="size-4" />
-          Add
-        </Button>
-      </form>
+      {isOwner && (
+        <form className="mb-3 flex gap-2" onSubmit={submit}>
+          <Input
+            value={userId}
+            onChange={(event) => setUserId(event.currentTarget.value)}
+            placeholder="Add by email or username, e.g. bob@example.com"
+            data-testid="team-add-member-input"
+            componentId="teams.members.add.input"
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={userId.trim() === "" || addMember.isPending}
+            data-testid="team-add-member"
+            componentId="teams.members.add"
+          >
+            <UserPlusIcon className="size-4" />
+            Add
+          </Button>
+        </form>
+      )}
       {error && (
         <p role="alert" className="mb-2 text-sm text-destructive">
           {error}

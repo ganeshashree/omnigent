@@ -359,6 +359,7 @@ describe("TasksPage list", () => {
         ownerUserId: "owner",
         teamId: "launch-id",
         viewerRole: "runner",
+        executionTarget: "managed_sandbox",
       }),
     ]);
     renderPage("/tasks", "", { ...TRIGGER_INFO, teams: true, single_user: false });

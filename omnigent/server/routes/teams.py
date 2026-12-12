@@ -194,9 +194,11 @@ def create_teams_router(
     async def add_team_member(
         request: Request, team_id: str, body: AddTeamMemberRequest
     ) -> dict[str, Any]:
-        """Add a user to a team; any member may. They can then view and run its automations."""
+        """Add a user to a team. Owner only, since members can run its automations."""
         caller = _caller(request)
-        await _require_membership(team_id, caller)
+        _, member = await _require_membership(team_id, caller)
+        if member.role != "owner":
+            raise OmnigentError("Only a team owner can add members", code=ErrorCode.FORBIDDEN)
         user_id = canonical_grantee_id(auth_provider, body.user_id)
         require_grantee_id_fits(user_id)
         if not user_id or is_reserved_grantee(user_id):

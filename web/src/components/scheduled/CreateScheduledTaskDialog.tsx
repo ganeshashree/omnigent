@@ -1652,6 +1652,11 @@ export function CreateScheduledTaskDialog({
       "The template's system prompt can't be empty.",
     workflowKeepsTaskSession && "Remove the workflow to save.",
     usesTriggerSchedule && scheduleReason,
+    teamId !== null &&
+      !sandboxMode &&
+      (managedSandboxesEnabled
+        ? "A team automation runs in a new sandbox for each run. Pick it under Run on."
+        : "Team automations need managed sandboxes, which this server doesn't offer."),
     !isEdit &&
       !sandboxMode &&
       hostId === "" &&
@@ -2347,11 +2352,13 @@ export function CreateScheduledTaskDialog({
                             {sandboxLabel}
                           </SelectItem>
                         )}
-                        {hostOptions.map((host) => (
-                          <SelectItem key={host.host_id} value={host.host_id}>
-                            {host.name} {host.status === "offline" ? "(offline)" : ""}
-                          </SelectItem>
-                        ))}
+                        {/* A team automation never runs on its owner's own machine. */}
+                        {teamId === null &&
+                          hostOptions.map((host) => (
+                            <SelectItem key={host.host_id} value={host.host_id}>
+                              {host.name} {host.status === "offline" ? "(offline)" : ""}
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
 

@@ -177,6 +177,16 @@ _VALID_EXECUTION_TARGETS = frozenset({"connected_host", "managed_sandbox"})
 _MANAGED_SANDBOX_WITH_HOST_MSG = (
     "a managed_sandbox task runs in a fresh sandbox each fire; do not set host_id"
 )
+_TEAM_SANDBOX_ONLY_MSG = (
+    "A team automation runs in a new sandbox for each run, so teammates never run it on "
+    "its owner's machine: use execution_target 'managed_sandbox' and no session_id"
+)
+_OWNER_MACHINE_MSG = (
+    "This team automation runs on its owner's machine, so only its owner can run or "
+    "change it. Ask the owner to run it in a new sandbox for each run."
+)
+# The only fields a team editor may change; the rest stay with the owner.
+_TEAM_EDITOR_FIELDS = frozenset({"name", "prompt", "rrule", "timezone", "state"})
 _SESSION_ID_WITHOUT_CONTINUE_MSG = "session_id requires session_mode 'continue'"
 _SOURCE_SESSION_CONTINUE_MSG = (
     "an automation with source_session_id starts each run in a new session; "
@@ -1066,6 +1076,13 @@ def create_scheduled_tasks_router(
             )
         return task, role
 
+    def _refuse_teammate_on_owner_machine(
+        task: ScheduledTask, role: ScheduledTaskViewerRole
+    ) -> None:
+        """Teammates may act only on team automations that run in a managed sandbox."""
+        if role != "owner" and task.execution_target != "managed_sandbox":
+            raise OmnigentError(_OWNER_MACHINE_MSG, code=ErrorCode.FORBIDDEN)
+
     async def _team_id_for(task_id: str) -> str | None:
         if team_store is None:
             return None
@@ -1718,6 +1735,8 @@ def create_scheduled_tasks_router(
                     code=ErrorCode.INVALID_INPUT,
                 )
             await _require_team_member(body.team_id, owner)
+            if body.execution_target != "managed_sandbox" or body.session_id is not None:
+                raise OmnigentError(_TEAM_SANDBOX_ONLY_MSG, code=ErrorCode.INVALID_INPUT)
         workflow: Workflow | None = None
         if body.workflow_id is not None:
             # Each of its runs is a run of the workflow, in a session of its own.
@@ -2625,7 +2644,8 @@ def create_scheduled_tasks_router(
         The database scheduler also returns ``run_id`` to identify the queued run.
         """
         # Team members may run a team automation; it still runs as its owner.
-        task, _ = await _require_role(request, scheduled_task_id, RUN_ROLES, "run")
+        task, role = await _require_role(request, scheduled_task_id, RUN_ROLES, "run")
+        _refuse_teammate_on_owner_machine(task, role)
         _refuse_timer(task)
         restricted = await require_automation_scope(request, task.session_id, task.project_id)
         authorized_session = task.session_id if restricted else None
@@ -2681,6 +2701,22 @@ def create_scheduled_tasks_router(
             permission_store=permission_store,
         )
         stored, role = await _require_role(request, scheduled_task_id, EDIT_ROLES, "edit")
+        if role != "owner":
+            owner_only = sorted(body.model_fields_set - _TEAM_EDITOR_FIELDS)
+            if owner_only:
+                raise OmnigentError(
+                    "A team editor can change only the name, instructions and schedule; "
+                    f"ask the owner to change {', '.join(owner_only)}",
+                    code=ErrorCode.FORBIDDEN,
+                )
+        _refuse_teammate_on_owner_machine(stored, role)
+        team_id = await _team_id_for(stored.id)
+        if team_id is not None and (
+            "host_id" in body.model_fields_set
+            or body.execution_target == "connected_host"
+            or body.session_id is not None
+        ):
+            raise OmnigentError(_TEAM_SANDBOX_ONLY_MSG, code=ErrorCode.INVALID_INPUT)
         # An editor saves the change on the owner's behalf: runs stay the owner's.
         owner = stored.user_id or RESERVED_USER_LOCAL
         owner_id = stored.user_id
@@ -3030,7 +3066,7 @@ def create_scheduled_tasks_router(
             next_run_at=_next_run_at(updated, request),
             viewer_role=role,
             owner_display_name=owner_name,
-            team_id=await _team_id_for(updated.id),
+            team_id=team_id,
         )
 
     @router.delete("/scheduled-tasks/{scheduled_task_id}")
